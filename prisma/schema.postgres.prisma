@@ -165,7 +165,8 @@ model Redemption {
   userId        String?    // who redeemed it (null until redeemed)
   status        String     @default("active") // "active" | "redeemed" | "expired" | "cancelled"
   creditAmount  Int        // how much credit this code is worth (total)
-  sessionsRemaining Int   @default(0) // sessions left (decremented on each booking)
+  sessionsRemaining Int   @default(0)
+  phoneNumber     String? // sessions left (decremented on each booking)
   sessionsUsed     Int    @default(0) // sessions consumed by bookings
   redeemedAt    DateTime?
   createdAt     DateTime   @default(now())
