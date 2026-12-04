@@ -20,6 +20,7 @@ import {
   Lock,
   Heart,
   PartyPopper,
+  Loader2,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
@@ -120,6 +121,10 @@ function RedeemContent() {
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showContactModal, setShowContactModal] = useState(false);
+  const [whatsappNumber, setWhatsappNumber] = useState("");
+  const [submittingContact, setSubmittingContact] = useState(false);
+  const [contactDone, setContactDone] = useState(false);
 
   // Auth gate REMOVED — guests can now see the /redeem page (and enter their
   // code) without being redirected to /login first. When they click Redeem
@@ -410,22 +415,29 @@ function RedeemContent() {
               <AnimatePresence mode="wait">
                 {redemption.redeemed ? (
                   <motion.div
-                    key="book"
+                    key="contact"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.4 }}
                   >
-                    <Link
-                      href="/book-session"
+                    <button
+                      type="button"
+                      onClick={() => setShowContactModal(true)}
                       className="group inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#F10897] px-6 py-4 font-sans text-sm font-semibold text-white shadow-[0_10px_30px_rgba(241,8,151,0.35)] transition-all duration-200 hover:scale-[1.02] hover:bg-[#d4007d] active:scale-95 sm:text-base"
                     >
-                      Book a Session
-                      <ArrowRight
-                        className="h-5 w-5 transition-transform group-hover:translate-x-1"
-                        strokeWidth={2.5}
-                      />
-                    </Link>
+                      {contactDone ? (
+                        <>
+                          <Check className="h-5 w-5" strokeWidth={2.5} />
+                          We'll be in touch!
+                        </>
+                      ) : (
+                        <>
+                          <MessageCircle className="h-5 w-5" strokeWidth={2.5} />
+                          Schedule via WhatsApp
+                        </>
+                      )}
+                    </button>
                   </motion.div>
                 ) : (
                   <motion.button
@@ -658,16 +670,17 @@ function RedeemContent() {
               : "Don't have a code yet?"}
           </p>
           {redemption.redeemed ? (
-            <Link
-              href="/book-session"
+            <button
+              type="button"
+              onClick={() => setShowContactModal(true)}
               className="group inline-flex items-center justify-center gap-2 rounded-full bg-[#F10897] px-7 py-3.5 font-sans text-sm font-semibold text-white shadow-[0_10px_30px_rgba(78, 0, 48, 0.25)] transition-all duration-200 hover:scale-[1.02] hover:bg-[#d4007d] active:scale-95"
             >
-              Book a Session
+              {contactDone ? "We'll be in touch!" : "Schedule via WhatsApp"}
               <ArrowRight
                 className="h-4 w-4 transition-transform group-hover:translate-x-1"
                 strokeWidth={2.5}
               />
-            </Link>
+            </button>
           ) : (
             <Link
               href="/gift-cards"
@@ -784,6 +797,116 @@ function RedeemContent() {
                   Not now — I&apos;ll try later
                 </button>
               </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* ============ WHATSAPP CONTACT MODAL ============ */}
+      <AnimatePresence>
+        {showContactModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6"
+            aria-modal="true"
+            role="dialog"
+            aria-labelledby="contact-modal-title"
+            onClick={() => !submittingContact && setShowContactModal(false)}
+          >
+            <div aria-hidden className="absolute inset-0 bg-maroon/50 backdrop-blur-sm" />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-full max-w-md overflow-hidden rounded-3xl bg-white p-6 shadow-[0_24px_80px_rgba(78,0,48,0.25)] sm:p-8"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div aria-hidden className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full bg-magenta/12 blur-3xl" />
+              {!contactDone && (
+                <button
+                  type="button"
+                  onClick={() => !submittingContact && setShowContactModal(false)}
+                  disabled={submittingContact}
+                  className="absolute right-4 top-4 z-20 rounded-full p-1.5 text-maroon/40 transition-colors hover:bg-maroon/5 hover:text-maroon disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label="Close"
+                >
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+              )}
+              <AnimatePresence mode="wait">
+                {contactDone ? (
+                  <motion.div key="done" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} transition={{ duration: 0.3 }} className="relative p-2">
+                    <div className="flex flex-col items-center gap-3 text-center">
+                      <motion.div initial={{ scale: 0, rotate: -10 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 280, damping: 18, delay: 0.1 }} className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-magenta text-white shadow-[0_8px_24px_rgba(241,8,151,0.35)]">
+                        <Check className="h-7 w-7" strokeWidth={3} />
+                      </motion.div>
+                      <h3 className="font-serif text-2xl font-semibold text-maroon">We'll be in touch!</h3>
+                      <p className="max-w-md text-sm text-maroon/70">Our team will contact you on WhatsApp within 24 hours to schedule your session. Keep an eye on your messages.</p>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div key="form" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative">
+                    <div className="flex items-start gap-3 pr-8">
+                      <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-green-100 text-green-600">
+                        <MessageCircle className="h-5 w-5" strokeWidth={2.5} />
+                      </div>
+                      <div className="flex-1">
+                        <h3 id="contact-modal-title" className="font-serif text-xl font-semibold text-maroon sm:text-2xl">Schedule your session</h3>
+                        <p className="mt-1 text-sm text-maroon/70">Enter your WhatsApp number and we'll message you within 24 hours to arrange a time that works for you.</p>
+                      </div>
+                    </div>
+                    <form onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!whatsappNumber.trim() || submittingContact) return;
+                      setSubmittingContact(true);
+                      try {
+                        const res = await fetch("/api/redeem/contact", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ code: redemption.code, phoneNumber: whatsappNumber.trim() }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || "Failed");
+                        setContactDone(true);
+                        toast({ title: "Got it!", description: "We'll message you on WhatsApp within 24 hours." });
+                        setTimeout(() => { setShowContactModal(false); }, 3500);
+                      } catch (err) {
+                        toast({ title: "Couldn't submit", description: "Please try again.", variant: "destructive" });
+                      } finally {
+                        setSubmittingContact(false);
+                      }
+                    }} className="mt-5">
+                      <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-maroon/55">WhatsApp Number <span className="text-magenta">*</span></label>
+                      <input
+                        type="tel"
+                        value={whatsappNumber}
+                        onChange={(e) => setWhatsappNumber(e.target.value)}
+                        placeholder="+234 801 234 5678"
+                        required
+                        autoFocus
+                        className="mt-1.5 h-12 w-full rounded-2xl border border-maroon/15 bg-white px-4 font-sans text-sm text-maroon placeholder:text-maroon/40 focus:border-magenta focus:outline-none focus:ring-2 focus:ring-magenta/30"
+                      />
+                      <p className="mt-1.5 text-xs text-maroon/50">Include your country code (e.g. +234 for Nigeria).</p>
+                      <button type="submit" disabled={submittingContact || !whatsappNumber.trim()} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-magenta px-6 py-3.5 font-sans text-sm font-semibold text-white shadow-[0_8px_24px_rgba(241,8,151,0.30)] transition-all hover:scale-[1.01] hover:bg-magenta-600 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60">
+                        {submittingContact ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.5} />
+                            <span>Sending…</span>
+                          </>
+                        ) : (
+                          <>
+                            <MessageCircle className="h-4 w-4" strokeWidth={2.5} />
+                            <span>We'll be in touch</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           </motion.div>
         )}

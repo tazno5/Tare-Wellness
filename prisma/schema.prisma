@@ -166,6 +166,7 @@ model Redemption {
   status        String     @default("active") // "active" | "redeemed" | "expired" | "cancelled"
   creditAmount  Int        // how much credit this code is worth (total)
   sessionsRemaining Int   @default(0) // sessions left (decremented on each booking)
+  phoneNumber     String?  // WhatsApp number of the redeemer (for admin scheduling)
   sessionsUsed     Int    @default(0) // sessions consumed by bookings
   redeemedAt    DateTime?
   createdAt     DateTime   @default(now())
