@@ -171,6 +171,21 @@ model Redemption {
   redeemedAt    DateTime?
   createdAt     DateTime   @default(now())
 
+  // ============ ADMIN SCHEDULING WORKFLOW ============
+  // Tracks the fulfillment lifecycle AFTER the redeemer submits their
+  // WhatsApp number on /redeem. This is distinct from `status` (the
+  // gift card lifecycle: active/redeemed/expired/cancelled).
+  // `schedulingStatus` tracks the human workflow of contacting the
+  // customer, agreeing a time, and holding the session.
+  //   pending   — redeemer just submitted WhatsApp number, admin hasn't acted
+  //   contacted — admin has sent the WhatsApp message to the redeemer
+  //   scheduled — session time has been confirmed with the redeemer
+  //   completed — session has been held
+  schedulingStatus  String    @default("pending")
+  adminNotes        String?
+  contactedAt       DateTime?
+  scheduledFor      DateTime?
+
   // Relations
   orderItem     OrderItem  @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   order         Order      @relation(fields: [orderId], references: [id])
