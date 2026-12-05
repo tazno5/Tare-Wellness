@@ -71,6 +71,9 @@ export async function POST(req: Request) {
       paymentMethod: "WhatsApp scheduling",
       recipientCount: sessionsRemaining,
       recipientNames: [cardTitle],
+      // Land the admin directly on the redemptions queue — they need to
+      // act on this notification, not just see it.
+      dashboardPath: "/admin?tab=redemptions",
     }).catch((err) => {
       console.error("[redeem/contact] Failed to send admin notification:", err);
     });
@@ -88,6 +91,8 @@ export async function POST(req: Request) {
         };
 
         const subject = `New Redemption — ${redemption.code} — WhatsApp: ${phoneNumber}`;
+        const siteUrl = (process.env.NEXTAUTH_URL || "https://www.tarewellness.com").replace(/\/$/, "");
+        const dashboardUrl = `${siteUrl}/admin?tab=redemptions`;
         const html = `
           <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; background: #FFF5EE; padding: 20px;">
             <div style="background: white; border-radius: 24px; padding: 32px;">
@@ -101,7 +106,8 @@ export async function POST(req: Request) {
                 <tr><td style="padding: 8px 0; font-weight: bold;">WhatsApp Number:</td><td style="padding: 8px 0; font-size: 18px; font-weight: bold; color: #F10897;">${phoneNumber}</td></tr>
                 <tr><td style="padding: 8px 0; font-weight: bold;">Sessions Remaining:</td><td style="padding: 8px 0;">${sessionsRemaining}</td></tr>
               </table>
-              <p style="color: #4E0030; opacity: 0.7; font-size: 13px; margin-top: 24px;">Contact the customer via WhatsApp to schedule their session. Once confirmed, create a booking in the admin dashboard.</p>
+              <a href="${dashboardUrl}" style="display: inline-block; background: #F10897; color: white; padding: 12px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 14px; margin-top: 24px;">Open Redemptions Queue</a>
+              <p style="color: #4E0030; opacity: 0.7; font-size: 13px; margin-top: 24px;">Click the button above to open the redemption in the admin dashboard, where you can message the customer on WhatsApp with one click and track the scheduling workflow.</p>
             </div>
           </div>`;
 

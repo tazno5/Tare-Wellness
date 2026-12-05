@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Package,
@@ -22,6 +23,10 @@ import {
   Building2,
   Save,
   Trash2,
+  MessageCircle,
+  Phone,
+  StickyNote,
+  CalendarClock,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { CopyCodeButton } from "@/components/ui/copy-code-button";
@@ -83,7 +88,55 @@ type AdminUser = {
   _count: { orders: number; bookings: number; redemptions: number };
 };
 
-type Tab = "overview" | "orders" | "bookings" | "users" | "settings";
+type AdminRedemption = {
+  id: string;
+  code: string;
+  creditAmount: number;
+  sessionsRemaining: number;
+  sessionsUsed: number;
+  status: string;
+  phoneNumber: string | null;
+  schedulingStatus: string; // "pending" | "contacted" | "scheduled" | "completed"
+  adminNotes: string | null;
+  contactedAt: string | null;
+  scheduledFor: string | null;
+  redeemedAt: string | null;
+  createdAt: string;
+  user: { id: string; name: string; email: string } | null;
+  order: { id: string; orderNumber: string; buyerName: string; buyerEmail: string } | null;
+  orderItem: { id: string; cardTitle: string; cardSessions: number; recipientName: string; recipientEmail: string } | null;
+};
+
+type SchedulingStatus = "pending" | "contacted" | "scheduled" | "completed";
+const SCHEDULING_STATUSES: SchedulingStatus[] = ["pending", "contacted", "scheduled", "completed"];
+
+const SCHEDULING_STATUS_META: Record<
+  SchedulingStatus,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  pending: {
+    label: "Pending",
+    badgeClass: "bg-[#FFE0C2] text-[#cc6600]",
+    dotClass: "bg-[#cc6600]",
+  },
+  contacted: {
+    label: "Contacted",
+    badgeClass: "bg-[#BCE1F0]/40 text-[#1a4a6e]",
+    dotClass: "bg-[#1a4a6e]",
+  },
+  scheduled: {
+    label: "Scheduled",
+    badgeClass: "bg-[#C7B2E2]/40 text-[#4E0030]",
+    dotClass: "bg-[#7a1f5a]",
+  },
+  completed: {
+    label: "Completed",
+    badgeClass: "bg-[#B5E1C3]/40 text-[#2d6e4f]",
+    dotClass: "bg-[#2d6e4f]",
+  },
+};
+
+type Tab = "overview" | "orders" | "redemptions" | "bookings" | "users" | "settings";
 
 export default function AdminPage() {
   const { toast } = useToast();
@@ -93,6 +146,11 @@ export default function AdminPage() {
 
   const [stats, setStats] = useState<Stats | null>(null);
   const [orders, setOrders] = useState<AdminOrder[] | null>(null);
+  const [redemptions, setRedemptions] = useState<AdminRedemption[] | null>(null);
+  const [redemptionsPendingCount, setRedemptionsPendingCount] = useState<number | null>(null);
+  const [redemptionFilter, setRedemptionFilter] = useState<SchedulingStatus | "all">("pending");
+  const [redemptionSearch, setRedemptionSearch] = useState("");
+  const [updatingRedemptionId, setUpdatingRedemptionId] = useState<string | null>(null);
   const [bookings, setBookings] = useState<AdminBooking[] | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
@@ -180,6 +238,20 @@ export default function AdminPage() {
     }
   }, []);
 
+  // Read ?tab=redemptions from the URL so email links land directly on
+  // the redemptions queue (the admin notification email now contains
+  // /admin?tab=redemptions). Also supports ?tab=orders / ?tab=bookings /
+  // ?tab=users / ?tab=settings / ?tab=overview.
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    if (!authed) return;
+    const tabParam = searchParams.get("tab");
+    const validTabs: Tab[] = ["overview", "orders", "redemptions", "bookings", "users", "settings"];
+    if (tabParam && (validTabs as readonly string[]).includes(tabParam)) {
+      setActiveTab(tabParam as Tab);
+    }
+  }, [authed, searchParams]);
+
   const apiCall = useCallback(async (endpoint: string) => {
     const token = localStorage.getItem("tare-admin-secret");
     const res = await fetch(endpoint, {
@@ -254,6 +326,91 @@ export default function AdminPage() {
     if (orders) return;
     apiCall("/api/admin/orders").then(setOrders).catch(() => {});
   }, [authed, activeTab, orders, apiCall]);
+
+  // Fetch the redemptions queue when the Redemptions tab is opened.
+  // Refetches when the filter changes so the admin sees fresh data.
+  useEffect(() => {
+    if (!authed || activeTab !== "redemptions") return;
+    const params = new URLSearchParams();
+    if (redemptionFilter !== "all") params.set("status", redemptionFilter);
+    const q = redemptionSearch.trim();
+    if (q) params.set("q", q);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    apiCall(`/api/admin/redemptions${qs}`)
+      .then((data: { redemptions: AdminRedemption[] }) => setRedemptions(data.redemptions))
+      .catch(() => setRedemptions(null));
+  }, [authed, activeTab, redemptionFilter, redemptionSearch, apiCall]);
+
+  // Fetch the pending count separately so the badge in the tab bar is
+  // always accurate even before the admin opens the tab. Runs on auth
+  // and re-runs whenever stats refresh (which already happens after
+  // order confirmations, clear-data, etc.).
+  useEffect(() => {
+    if (!authed) return;
+    apiCall("/api/admin/redemptions?status=pending")
+      .then((data: { redemptions: AdminRedemption[] }) =>
+        setRedemptionsPendingCount(data.redemptions.length))
+      .catch(() => setRedemptionsPendingCount(null));
+  }, [authed, apiCall]);
+
+  // PATCH a redemption's schedulingStatus / adminNotes / scheduledFor.
+  // Used by the inline status dropdown and the notes field on each row.
+  const updateRedemption = async (
+    id: string,
+    patch: { schedulingStatus?: SchedulingStatus; adminNotes?: string | null; scheduledFor?: string | null },
+  ) => {
+    setUpdatingRedemptionId(id);
+    try {
+      const token = localStorage.getItem("tare-admin-secret");
+      const res = await fetch(`/api/admin/redemptions/${id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || "Failed to update");
+      }
+      const data = await res.json();
+      const updated: AdminRedemption = data.redemption;
+      // Optimistically update local state instead of refetching everything.
+      setRedemptions((prev) =>
+        prev ? prev.map((r) => (r.id === id ? { ...r, ...updated } : r)) : prev,
+      );
+      // If status changed, the pending badge count may need updating.
+      if (patch.schedulingStatus) {
+        apiCall("/api/admin/redemptions?status=pending")
+          .then((d: { redemptions: AdminRedemption[] }) => setRedemptionsPendingCount(d.redemptions.length))
+          .catch(() => {});
+      }
+    } catch (error) {
+      toast({
+        title: "Update failed",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setUpdatingRedemptionId(null);
+    }
+  };
+
+  // Build the wa.me deep link for the admin's "Message on WhatsApp" button.
+  // Strips everything except digits from the stored phone number (which the
+  // redeemer entered with a + and possibly spaces/dashes), then composes a
+  // pre-filled intro message so the admin just has to hit send.
+  const buildWhatsAppLink = (r: AdminRedemption): string => {
+    const raw = (r.phoneNumber || "").replace(/[^0-9]/g, "");
+    // Fallback to no number if empty — opens WhatsApp with just the pre-filled message
+    const redeemerName = r.user?.name || r.orderItem?.recipientName || "there";
+    const cardTitle = r.orderItem?.cardTitle || "your gift card";
+    const sessions = r.sessionsRemaining;
+    const intro = `Hi ${redeemerName}, this is Tare from Tare Wellness. I received your gift card redemption (${r.code} — ${cardTitle}, ${sessions} session${sessions === 1 ? "" : "s"} remaining). When would be a good time to schedule your wellness session?`;
+    const text = encodeURIComponent(intro);
+    return raw ? `https://wa.me/${raw}?text=${text}` : `https://wa.me/?text=${text}`;
+  };
 
   useEffect(() => {
     if (!authed || activeTab !== "bookings") return;
@@ -367,6 +524,8 @@ export default function AdminPage() {
     setAuthed(false);
     setStats(null);
     setOrders(null);
+    setRedemptions(null);
+    setRedemptionsPendingCount(null);
     setBookings(null);
     setUsers(null);
   };
@@ -481,19 +640,30 @@ export default function AdminPage() {
           {([
             { id: "overview", label: "Overview", icon: <TrendingUp className="h-4 w-4" /> },
             { id: "orders", label: "Orders", icon: <Package className="h-4 w-4" /> },
+            { id: "redemptions", label: "Redemptions", icon: <Gift className="h-4 w-4" />, badge: redemptionsPendingCount },
             { id: "bookings", label: "Bookings", icon: <Calendar className="h-4 w-4" /> },
             { id: "users", label: "Users", icon: <Users className="h-4 w-4" /> },
             { id: "settings", label: "Settings", icon: <SettingsIcon className="h-4 w-4" /> },
-          ] as { id: Tab; label: string; icon: React.ReactNode }[]).map((tab) => (
+          ] as { id: Tab; label: string; icon: React.ReactNode; badge?: number | null }[]).map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-3 font-sans text-sm font-semibold transition-all ${
+              className={`relative inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-3 font-sans text-sm font-semibold transition-all ${
                 activeTab === tab.id ? "bg-[#4E0030] text-white shadow-sm" : "text-[#4E0030]/70 hover:bg-white"
               }`}
             >
               {tab.icon}
               {tab.label}
+              {typeof tab.badge === "number" && tab.badge > 0 && (
+                <span
+                  className={`ml-1 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 font-sans text-[10px] font-bold ${
+                    activeTab === tab.id ? "bg-white text-[#F10897]" : "bg-[#F10897] text-white"
+                  }`}
+                  aria-label={`${tab.badge} pending redemptions awaiting contact`}
+                >
+                  {tab.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -505,12 +675,25 @@ export default function AdminPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <InfoCard icon={<Gift className="h-5 w-5" />} title="Active Gift Card Codes" value={String(stats.activeRedemptions)} subtitle="Codes not yet redeemed" />
                 <InfoCard icon={<Ticket className="h-5 w-5" />} title="Pending Orders" value={String(stats.pendingOrders)} subtitle="Awaiting bank transfer" />
+                {typeof redemptionsPendingCount === "number" && redemptionsPendingCount > 0 && (
+                  <button onClick={() => setActiveTab("redemptions")} className="text-left">
+                    <InfoCard
+                      icon={<MessageCircle className="h-5 w-5" />}
+                      title="Redemptions Awaiting Contact"
+                      value={String(redemptionsPendingCount)}
+                      subtitle="Click to open the queue"
+                    />
+                  </button>
+                )}
               </div>
               <div className="rounded-2xl bg-white p-6 shadow-sm">
                 <h3 className="font-fraunces text-lg font-bold text-[#4E0030]">Quick Actions</h3>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button onClick={() => setActiveTab("orders")} className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5EE] px-4 py-2 font-sans text-xs font-semibold text-[#4E0030] hover:bg-blush/20">
                     <Package className="h-3.5 w-3.5" /> View All Orders
+                  </button>
+                  <button onClick={() => setActiveTab("redemptions")} className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5EE] px-4 py-2 font-sans text-xs font-semibold text-[#4E0030] hover:bg-blush/20">
+                    <Gift className="h-3.5 w-3.5" /> View Redemptions Queue
                   </button>
                   <button onClick={() => setActiveTab("bookings")} className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5EE] px-4 py-2 font-sans text-xs font-semibold text-[#4E0030] hover:bg-blush/20">
                     <Calendar className="h-3.5 w-3.5" /> View All Bookings
@@ -619,6 +802,21 @@ export default function AdminPage() {
                 ))
               )}
             </div>
+          )}
+
+          {activeTab === "redemptions" && (
+            <RedemptionsTab
+              redemptions={redemptions}
+              filter={redemptionFilter}
+              setFilter={setRedemptionFilter}
+              search={redemptionSearch}
+              setSearch={setRedemptionSearch}
+              updatingId={updatingRedemptionId}
+              onUpdate={updateRedemption}
+              buildWhatsAppLink={buildWhatsAppLink}
+              formatDate={formatDate}
+              formatDateTime={formatDateTime}
+            />
           )}
 
           {activeTab === "bookings" && (
@@ -1011,6 +1209,260 @@ function EmptyState({ label }: { label: string }) {
   return (
     <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
       <p className="font-sans text-sm text-[#4E0030]/50">{label}</p>
+    </div>
+  );
+}
+
+// ============ REDEMPTIONS TAB ============
+// The redemption queue. Each row represents a gift card that has been
+// redeemed on /redeem (the redeemer entered their code + WhatsApp number)
+// and is now waiting for the admin to contact them, schedule a session,
+// and mark it completed.
+//
+// The admin's primary action on each row is "Message on WhatsApp" — a
+// deep link to https://wa.me/<number>?text=<intro> that opens WhatsApp
+// with a pre-filled intro message. The admin just has to hit send.
+//
+// The status dropdown lets the admin move the redemption through the
+// scheduling workflow: pending → contacted → scheduled → completed.
+// When the status moves to "contacted" the backend auto-stamps
+// `contactedAt` so there's an audit trail of when the first message
+// was sent.
+
+function RedemptionsTab({
+  redemptions,
+  filter,
+  setFilter,
+  search,
+  setSearch,
+  updatingId,
+  onUpdate,
+  buildWhatsAppLink,
+  formatDate,
+  formatDateTime,
+}: {
+  redemptions: AdminRedemption[] | null;
+  filter: SchedulingStatus | "all";
+  setFilter: (f: SchedulingStatus | "all") => void;
+  search: string;
+  setSearch: (s: string) => void;
+  updatingId: string | null;
+  onUpdate: (
+    id: string,
+    patch: { schedulingStatus?: SchedulingStatus; adminNotes?: string | null; scheduledFor?: string | null },
+  ) => Promise<void>;
+  buildWhatsAppLink: (r: AdminRedemption) => string;
+  formatDate: (iso: string) => string;
+  formatDateTime: (iso: string) => string;
+}) {
+  const filterChips: { id: SchedulingStatus | "all"; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "pending", label: "Pending" },
+    { id: "contacted", label: "Contacted" },
+    { id: "scheduled", label: "Scheduled" },
+    { id: "completed", label: "Completed" },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Filter + search bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-1.5">
+          {filterChips.map((chip) => (
+            <button
+              key={chip.id}
+              onClick={() => setFilter(chip.id)}
+              className={`rounded-full px-3.5 py-1.5 font-sans text-xs font-semibold transition-all ${
+                filter === chip.id
+                  ? "bg-[#4E0030] text-white shadow-sm"
+                  : "bg-white text-[#4E0030]/70 hover:bg-blush/20"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search code, name, email, phone..."
+          className="h-10 w-full rounded-full border border-maroon/15 bg-white px-4 font-sans text-sm text-[#4E0030] placeholder:text-[#4E0030]/35 focus:border-[#F10897] focus:outline-none focus:ring-2 focus:ring-[#F10897]/30 sm:w-72"
+        />
+      </div>
+
+      {/* List */}
+      {!redemptions ? (
+        <div className="flex justify-center py-8">
+          <Loader2 className="h-6 w-6 animate-spin text-[#F10897]" />
+        </div>
+      ) : redemptions.length === 0 ? (
+        <EmptyState
+          label={
+            filter === "pending"
+              ? "No redemptions waiting on you — all caught up!"
+              : filter === "all"
+                ? "No redemptions yet. Redemptions appear here when a customer redeems their gift card on /redeem."
+                : `No ${filter} redemptions.`
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          {redemptions.map((r) => {
+            const sStatus = (r.schedulingStatus || "pending") as SchedulingStatus;
+            const meta = SCHEDULING_STATUS_META[sStatus] || SCHEDULING_STATUS_META.pending;
+            const waLink = buildWhatsAppLink(r);
+            const isUpdating = updatingId === r.id;
+            // The redeemer is the user that redeemed the code on /redeem.
+            // For guest checkout (no account), user is null — fall back to
+            // the order item's recipientName/recipientEmail, then to the
+            // order's buyer info as a last resort.
+            const displayName = r.user?.name || r.orderItem?.recipientName || r.order?.buyerName || "Unknown";
+            const displayEmail = r.user?.email || r.orderItem?.recipientEmail || r.order?.buyerEmail || "Unknown";
+
+            return (
+              <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm sm:p-5">
+                {/* Top row: code + scheduling status + redeemed-at */}
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-maroon/10 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="font-mono text-sm font-bold tracking-wider text-[#F10897]">{r.code}</p>
+                      <CopyCodeButton code={r.code} label="redemption code" size={12} />
+                    </div>
+                    <p className="mt-0.5 font-sans text-xs text-[#4E0030]/60">
+                      {r.redeemedAt ? `Redeemed ${formatDateTime(r.redeemedAt)}` : "Not yet redeemed"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-wide ${meta.badgeClass}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                      {meta.label}
+                    </span>
+                    {r.contactedAt && (
+                      <p className="font-sans text-[10px] text-[#4E0030]/55">
+                        <Clock className="mr-0.5 inline h-3 w-3 align-middle" />
+                        Contacted {formatDate(r.contactedAt)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Middle row: redeemer info + gift card details */}
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <p className="font-sans text-xs font-bold uppercase tracking-[0.12em] text-[#4E0030]/55">
+                      Redeemer
+                    </p>
+                    <p className="font-sans text-sm font-bold text-[#4E0030]">{displayName}</p>
+                    <p className="font-sans text-xs text-[#4E0030]/70">{displayEmail}</p>
+                    <p className="inline-flex items-center gap-1.5 font-sans text-xs text-[#4E0030]/70">
+                      <Phone className="h-3.5 w-3.5" />
+                      <span className="font-mono">{r.phoneNumber || "—"}</span>
+                    </p>
+                  </div>
+                  <div className="space-y-1.5 sm:text-right">
+                    <p className="font-sans text-xs font-bold uppercase tracking-[0.12em] text-[#4E0030]/55">
+                      Gift Card
+                    </p>
+                    <p className="font-sans text-sm font-bold text-[#4E0030]">
+                      {r.orderItem?.cardTitle || "—"}
+                    </p>
+                    <p className="font-sans text-xs text-[#4E0030]/70">
+                      {r.sessionsRemaining} of {r.sessionsUsed + r.sessionsRemaining} session{r.sessionsUsed + r.sessionsRemaining === 1 ? "" : "s"} remaining
+                    </p>
+                    {r.order && (
+                      <p className="font-sans text-[10px] text-[#4E0030]/45">
+                        Order <span className="font-mono">{r.order.orderNumber}</span> · purchased by {r.order.buyerName}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scheduled-for date (only shown if set) */}
+                {r.scheduledFor && (
+                  <div className="mt-3 flex items-center gap-2 rounded-lg bg-[#C7B2E2]/15 px-3 py-2">
+                    <CalendarClock className="h-4 w-4 text-[#7a1f5a]" />
+                    <p className="font-sans text-xs font-semibold text-[#7a1f5a]">
+                      Session scheduled for {formatDateTime(r.scheduledFor)}
+                    </p>
+                  </div>
+                )}
+
+                {/* Action row: WhatsApp button + status dropdown */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-maroon/10 pt-3">
+                  <a
+                    href={waLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#2d6e4f] px-4 py-2 font-sans text-xs font-bold uppercase tracking-[0.1em] text-white shadow-sm transition-all hover:bg-[#245a3f] active:scale-95"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" strokeWidth={2.5} />
+                    Message on WhatsApp
+                  </a>
+
+                  <div className="inline-flex items-center gap-1.5">
+                    <label
+                      htmlFor={`status-${r.id}`}
+                      className="font-sans text-[10px] font-bold uppercase tracking-[0.12em] text-[#4E0030]/55"
+                    >
+                      Status
+                    </label>
+                    <select
+                      id={`status-${r.id}`}
+                      value={sStatus}
+                      disabled={isUpdating}
+                      onChange={(e) => onUpdate(r.id, { schedulingStatus: e.target.value as SchedulingStatus })}
+                      className="h-9 rounded-full border border-maroon/15 bg-white px-3 font-sans text-xs font-semibold text-[#4E0030] focus:border-[#F10897] focus:outline-none focus:ring-2 focus:ring-[#F10897]/30 disabled:opacity-50"
+                    >
+                      {SCHEDULING_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {SCHEDULING_STATUS_META[s].label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {isUpdating && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F10897]" />
+                  )}
+                </div>
+
+                {/* Notes row — debounced save on blur */}
+                <div className="mt-3">
+                  <label
+                    htmlFor={`notes-${r.id}`}
+                    className="flex items-center gap-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.12em] text-[#4E0030]/55"
+                  >
+                    <StickyNote className="h-3 w-3" />
+                    Admin notes
+                  </label>
+                  <textarea
+                    id={`notes-${r.id}`}
+                    defaultValue={r.adminNotes || ""}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.trim();
+                      // Only send PATCH if value actually changed.
+                      if (trimmed !== (r.adminNotes || "")) {
+                        onUpdate(r.id, { adminNotes: trimmed || null });
+                      }
+                    }}
+                    placeholder="e.g. Rescheduled to Thu 4pm. Customer prefers weekends."
+                    rows={2}
+                    className="mt-1 w-full rounded-lg border border-maroon/15 bg-white px-3 py-2 font-sans text-xs text-[#4E0030] placeholder:text-[#4E0030]/35 focus:border-[#F10897] focus:outline-none focus:ring-1 focus:ring-[#F10897]/30"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Helper text at the bottom of the list */}
+      {redemptions && redemptions.length > 0 && (
+        <p className="mt-2 font-sans text-[11px] text-[#4E0030]/50">
+          Click <span className="font-bold">Message on WhatsApp</span> to open WhatsApp with a pre-filled intro message. Update the <span className="font-bold">Status</span> after each step so the queue stays accurate. Notes save automatically when you click away.
+        </p>
+      )}
     </div>
   );
 }

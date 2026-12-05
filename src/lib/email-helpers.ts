@@ -42,13 +42,18 @@ export async function sendAdminNotificationEmail(params: {
   paymentMethod: string;
   recipientCount: number;
   recipientNames: string[];
+  // Optional — controls where the "View in Dashboard" CTA points. Defaults
+  // to /admin (the Overview tab). For redemption notifications, pass
+  // "/admin?tab=redemptions" so the admin lands directly on the queue.
+  dashboardPath?: string;
 }): Promise<{ success: boolean; message: string }> {
   try {
-    const { orderNumber, buyerName, buyerEmail, totalAmount, paymentMethod, recipientCount, recipientNames } = params;
+    const { orderNumber, buyerName, buyerEmail, totalAmount, paymentMethod, recipientCount, recipientNames, dashboardPath } = params;
     const amountNaira = totalAmount.toLocaleString();
     const adminRaw = process.env.ADMIN_EMAIL || process.env.EMAIL_FROM || "hello@tarewellness.com";
     const adminEmail = adminRaw.match(/<([^>]+)>/)?.[1] || adminRaw;
     const siteUrl = getSiteUrl();
+    const ctaUrl = `${siteUrl}${dashboardPath || "/admin"}`;
 
     const subject = `New Order ${orderNumber} - ${paymentMethod === "transfer" ? "Bank Transfer" : "Payment"} - ₦${amountNaira}`;
     const paymentLabel = paymentMethod === "transfer" ? "Bank Transfer" : "Card";
@@ -68,7 +73,7 @@ export async function sendAdminNotificationEmail(params: {
             <tr><td style="padding: 8px 0; font-weight: bold;">Status:</td><td style="padding: 8px 0; color: ${paymentColor}; font-weight: bold;">${escapeHtml(paymentStatus)}</td></tr>
             <tr><td style="padding: 8px 0; font-weight: bold;">Recipients:</td><td style="padding: 8px 0;">${recipientCount} (${escapeHtml(recipientNames.join(", "))})</td></tr>
           </table>
-          <a href="${siteUrl}/admin" style="display: inline-block; background: #F10897; color: white; padding: 12px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 14px; margin-top: 24px;">View in Admin Dashboard</a>
+          <a href="${ctaUrl}" style="display: inline-block; background: #F10897; color: white; padding: 12px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 14px; margin-top: 24px;">View in Admin Dashboard</a>
         </div>
       </div>`;
 
