@@ -9,6 +9,10 @@ import { db } from "@/lib/db";
 const contactSchema = z.object({
   code: z.string().min(1),
   phoneNumber: z.string().min(5).max(30),
+  // Email is required for guest redeemers so the admin has a fallback contact
+  // channel if WhatsApp fails. For logged-in redeemers, the email is read
+  // from their session (redemption.user.email) and this field is ignored.
+  email: z.string().email().max(254).optional(),
 });
 
 export async function POST(req: Request) {
@@ -22,7 +26,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { code, phoneNumber } = parsed.data;
+    const { code, phoneNumber, email } = parsed.data;
 
     // Find the redemption by code
     const normalizedCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -45,10 +49,17 @@ export async function POST(req: Request) {
       );
     }
 
-    // Save the phone number to the redemption record
+    // Save the phone number + guest email to the redemption record.
+    // guestEmail is only stored when the redeemer is a guest (no user account);
+    // for logged-in redeemers, we already have their email via redemption.user.email
+    // and storing it here would be redundant.
+    const updateData: { phoneNumber: string; guestEmail?: string | null } = { phoneNumber };
+    if (!redemption.userId && email) {
+      updateData.guestEmail = email.trim().toLowerCase();
+    }
     await db.redemption.update({
       where: { id: redemption.id },
-      data: { phoneNumber },
+      data: updateData,
     });
 
     // Send admin notification email with all the details
@@ -57,8 +68,11 @@ export async function POST(req: Request) {
 
     const cardTitle = redemption.orderItem?.cardTitle || "Gift Card";
     const sessionsRemaining = redemption.sessionsRemaining;
-    const redeemerEmail = redemption.user?.email || "Unknown";
-    const redeemerName = redemption.user?.name || "Unknown";
+    // Prefer the logged-in user's email; fall back to the guest email they
+    // just submitted. "Unknown" only happens if both are missing, which
+    // shouldn't occur since the contact form requires an email for guests.
+    const redeemerEmail = redemption.user?.email || email || "Unknown";
+    const redeemerName = redemption.user?.name || redemption.orderItem?.recipientName || "Guest";
 
     // Send admin notification via Brevo (direct call, same as other email helpers)
     const { sendAdminNotificationEmail } = await import("@/lib/email-helpers");

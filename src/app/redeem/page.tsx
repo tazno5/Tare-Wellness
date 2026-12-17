@@ -123,6 +123,11 @@ function RedeemContent() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
   const [whatsappNumber, setWhatsappNumber] = useState("");
+  // Guest redeemer email — required when the user is not logged in so the
+  // admin has a fallback contact channel if WhatsApp fails. Logged-in
+  // redeemers already have their email in their session, so this field is
+  // hidden for them.
+  const [guestEmail, setGuestEmail] = useState("");
   const [submittingContact, setSubmittingContact] = useState(false);
   const [contactDone, setContactDone] = useState(false);
 
@@ -855,18 +860,29 @@ function RedeemContent() {
                       </div>
                       <div className="flex-1">
                         <h3 id="contact-modal-title" className="font-serif text-xl font-semibold text-maroon sm:text-2xl">Schedule your session</h3>
-                        <p className="mt-1 text-sm text-maroon/70">Enter your WhatsApp number and we'll message you within 24 hours to arrange a time that works for you.</p>
+                        <p className="mt-1 text-sm text-maroon/70">Enter your details and we'll message you within 24 hours to arrange a time that works for you.</p>
                       </div>
                     </div>
                     <form onSubmit={async (e) => {
                       e.preventDefault();
+                      // WhatsApp number is always required.
+                      // Email is required for guests (no logged-in user) — without it,
+                      // the admin has no fallback if WhatsApp fails.
+                      const emailRequired = !user;
                       if (!whatsappNumber.trim() || submittingContact) return;
+                      if (emailRequired && !guestEmail.trim()) return;
                       setSubmittingContact(true);
                       try {
                         const res = await fetch("/api/redeem/contact", {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ code: redemption.code, phoneNumber: whatsappNumber.trim() }),
+                          body: JSON.stringify({
+                            code: redemption.code,
+                            phoneNumber: whatsappNumber.trim(),
+                            // Only send email when the redeemer is a guest. The API
+                            // ignores email for logged-in users (uses session email).
+                            ...(emailRequired ? { email: guestEmail.trim() } : {}),
+                          }),
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || "Failed");
@@ -879,6 +895,24 @@ function RedeemContent() {
                         setSubmittingContact(false);
                       }
                     }} className="mt-5">
+                      {/* Email field — only shown for guest redeemers (not logged in).
+                          Logged-in redeemers already have their email on file. */}
+                      {!user && (
+                        <>
+                          <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-maroon/55">Your Email <span className="text-magenta">*</span></label>
+                          <input
+                            type="email"
+                            value={guestEmail}
+                            onChange={(e) => setGuestEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            required
+                            autoFocus
+                            className="mt-1.5 h-12 w-full rounded-2xl border border-maroon/15 bg-white px-4 font-sans text-sm text-maroon placeholder:text-maroon/40 focus:border-magenta focus:outline-none focus:ring-2 focus:ring-magenta/30"
+                          />
+                          <p className="mt-1.5 text-xs text-maroon/50">So we can reach you by email if WhatsApp isn&apos;t responding.</p>
+                          <div className="mt-4" />
+                        </>
+                      )}
                       <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-maroon/55">WhatsApp Number <span className="text-magenta">*</span></label>
                       <input
                         type="tel"
@@ -886,11 +920,13 @@ function RedeemContent() {
                         onChange={(e) => setWhatsappNumber(e.target.value)}
                         placeholder="+234 801 234 5678"
                         required
-                        autoFocus
+                        // autoFocus only when email isn't shown (logged-in user).
+                        // For guests, the email field above gets autoFocus instead.
+                        autoFocus={!!user}
                         className="mt-1.5 h-12 w-full rounded-2xl border border-maroon/15 bg-white px-4 font-sans text-sm text-maroon placeholder:text-maroon/40 focus:border-magenta focus:outline-none focus:ring-2 focus:ring-magenta/30"
                       />
                       <p className="mt-1.5 text-xs text-maroon/50">Include your country code (e.g. +234 for Nigeria).</p>
-                      <button type="submit" disabled={submittingContact || !whatsappNumber.trim()} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-magenta px-6 py-3.5 font-sans text-sm font-semibold text-white shadow-[0_8px_24px_rgba(241,8,151,0.30)] transition-all hover:scale-[1.01] hover:bg-magenta-600 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60">
+                      <button type="submit" disabled={submittingContact || !whatsappNumber.trim() || (!user && !guestEmail.trim())} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-magenta px-6 py-3.5 font-sans text-sm font-semibold text-white shadow-[0_8px_24px_rgba(241,8,151,0.30)] transition-all hover:scale-[1.01] hover:bg-magenta-600 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60">
                         {submittingContact ? (
                           <>
                             <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.5} />

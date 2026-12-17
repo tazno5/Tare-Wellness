@@ -167,6 +167,9 @@ model Redemption {
   creditAmount  Int        // how much credit this code is worth (total)
   sessionsRemaining Int   @default(0) // sessions left (decremented on each booking)
   phoneNumber     String?  // WhatsApp number of the redeemer (for admin scheduling)
+  guestEmail      String?  // email of the redeemer when they're not logged in
+                           //   — captured on /redeem when scheduling via WhatsApp
+                           //   — null when the redeemer is a registered user (use user.email instead)
   sessionsUsed     Int    @default(0) // sessions consumed by bookings
   redeemedAt    DateTime?
   createdAt     DateTime   @default(now())
