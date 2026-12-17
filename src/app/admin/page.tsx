@@ -96,6 +96,7 @@ type AdminRedemption = {
   sessionsUsed: number;
   status: string;
   phoneNumber: string | null;
+  guestEmail: string | null; // email captured from guest redeemers on /redeem
   schedulingStatus: string; // "pending" | "contacted" | "scheduled" | "completed"
   adminNotes: string | null;
   contactedAt: string | null;
@@ -1318,7 +1319,10 @@ function RedemptionsTab({
             // the order item's recipientName/recipientEmail, then to the
             // order's buyer info as a last resort.
             const displayName = r.user?.name || r.orderItem?.recipientName || r.order?.buyerName || "Unknown";
-            const displayEmail = r.user?.email || r.orderItem?.recipientEmail || r.order?.buyerEmail || "Unknown";
+            // Email priority: logged-in user's email > guest email captured on /redeem >
+            // recipient email from the order item > buyer email from the order > "Unknown"
+            const displayEmail = r.user?.email || r.guestEmail || r.orderItem?.recipientEmail || r.order?.buyerEmail || "Unknown";
+            const isGuest = !r.user;
 
             return (
               <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm sm:p-5">
@@ -1354,7 +1358,14 @@ function RedemptionsTab({
                       Redeemer
                     </p>
                     <p className="font-sans text-sm font-bold text-[#4E0030]">{displayName}</p>
-                    <p className="font-sans text-xs text-[#4E0030]/70">{displayEmail}</p>
+                    <p className="font-sans text-xs text-[#4E0030]/70">
+                      {displayEmail}
+                      {isGuest && (
+                        <span className="ml-1.5 inline-flex items-center rounded-full bg-[#BCE1F0]/40 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wide text-[#1a4a6e]">
+                          Guest
+                        </span>
+                      )}
+                    </p>
                     <p className="inline-flex items-center gap-1.5 font-sans text-xs text-[#4E0030]/70">
                       <Phone className="h-3.5 w-3.5" />
                       <span className="font-mono">{r.phoneNumber || "—"}</span>

@@ -128,6 +128,14 @@ function CheckoutContent() {
   const [billingEmail, setBillingEmail] = useState("");
   const [billingStreet, setBillingStreet] = useState("");
 
+  // Guest buyer details — captured when the user is NOT logged in.
+  // Without these, the buyer can't receive the bank transfer instructions
+  // email or any order notifications. For logged-in users, we use their
+  // session name/email instead and these fields are unused.
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestEmailTouched, setGuestEmailTouched] = useState(false);
+
   // Auto-populate billingName from cardholderName when sameAsCardholder is true
   useEffect(() => {
     if (sameAsCardholder) {
@@ -285,9 +293,11 @@ function CheckoutContent() {
     // Get buyer name + email:
     // - When ENABLE_PAYSTACK is true: read from the Billing Information form
     //   (the form is visible, user filled in their details)
-    // - When ENABLE_PAYSTACK is false (bank transfer only): the billing form
-    //   is hidden, so use the logged-in user's name + email from the
-    //   Zustand store (which is synced from NextAuth session)
+    // - When ENABLE_PAYSTACK is false (bank transfer only, current state):
+    //   the billing form is hidden. For logged-in users, use their session
+    //   name/email. For guests, use the name + email they entered in the
+    //   Guest Details form (required for guests — without an email we can't
+    //   send them the bank transfer instructions).
     let buyerName: string;
     let buyerEmail: string;
     if (ENABLE_PAYSTACK) {
@@ -295,10 +305,17 @@ function CheckoutContent() {
       const billingEmailEl = document.getElementById("billing-email") as HTMLInputElement | null;
       buyerName = billingNameEl?.value?.trim() || user?.name || "Guest Buyer";
       buyerEmail = billingEmailEl?.value?.trim() || user?.email || "guest@tarewell.com";
+    } else if (user) {
+      // Logged-in user — use their session info
+      buyerName = user.name || "Guest Buyer";
+      buyerEmail = user.email || "guest@tarewell.com";
     } else {
-      // Bank transfer mode — use the logged-in user's info
-      buyerName = user?.name || "Guest Buyer";
-      buyerEmail = user?.email || "guest@tarewell.com";
+      // Guest checkout — use the guest details form (required fields).
+      // The form has `required` HTML attributes so the browser blocks
+      // submission if either is empty. We trim + lowercase email here as
+      // a defensive normalization.
+      buyerName = guestName.trim() || "Guest Buyer";
+      buyerEmail = guestEmail.trim().toLowerCase() || "guest@tarewell.com";
     }
 
     // Build recipients payload from store data
@@ -486,6 +503,7 @@ function CheckoutContent() {
             <Lock className="h-4 w-4 shrink-0 text-[#F10897]" strokeWidth={2.5} />
             <span>
               <span className="font-semibold text-[#4E0030]">Checking out as guest.</span>{" "}
+              Add your name + email below to receive your order confirmation.{" "}
               <Link
                 href="/login?callbackUrl=/checkout"
                 className="font-bold text-[#F10897] underline-offset-2 hover:underline"
@@ -616,6 +634,85 @@ function CheckoutContent() {
             animate="show"
             className="flex flex-col gap-6"
           >
+            {/* ============ GUEST DETAILS FORM ============ */}
+            {/* Shown only when the user is not logged in. Captures the buyer's
+                name + email so we can send them the bank transfer instructions,
+                order confirmation, and gift card delivery emails — same
+                notifications a signed-in user would get, just without an account.
+                Hidden for logged-in users (we already have their info). */}
+            {!user && (
+              <motion.article
+                variants={itemUp}
+                className="rounded-3xl bg-white/85 p-5 shadow-[0_10px_40px_rgba(78, 0, 48, 0.10)] backdrop-blur-sm sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-sans text-xs font-bold uppercase tracking-[0.18em] text-maroon/70">
+                    Your Details
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#BCE1F0]/40 px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-[0.12em] text-[#1a4a6e]">
+                    <User className="h-3 w-3" strokeWidth={2.5} />
+                    Guest
+                  </span>
+                </div>
+                <p className="mt-2 font-sans text-xs text-maroon/60">
+                  We&apos;ll email your bank transfer instructions and order confirmation to this address. You won&apos;t need to create an account.
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="guest-name"
+                      className="block font-sans text-xs font-bold uppercase tracking-[0.14em] text-maroon/70"
+                    >
+                      Full Name <span className="text-[#F10897]">*</span>
+                    </label>
+                    <div className="relative mt-2">
+                      <User className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-maroon/40" strokeWidth={2.5} />
+                      <input
+                        id="guest-name"
+                        type="text"
+                        required
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Jane Doe"
+                        autoComplete="name"
+                        className="h-12 w-full rounded-2xl border border-maroon/15 bg-white pl-11 pr-4 font-sans text-sm text-maroon placeholder:text-maroon/40 focus:border-[#F10897] focus:outline-none focus:ring-2 focus:ring-[#F10897]/30"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="guest-email"
+                      className="block font-sans text-xs font-bold uppercase tracking-[0.14em] text-maroon/70"
+                    >
+                      Email Address <span className="text-[#F10897]">*</span>
+                    </label>
+                    <div className="relative mt-2">
+                      <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-maroon/40" strokeWidth={2.5} />
+                      <input
+                        id="guest-email"
+                        type="email"
+                        required
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        onBlur={() => setGuestEmailTouched(true)}
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                        className={`h-12 w-full rounded-2xl border bg-white pl-11 pr-4 font-sans text-sm text-maroon placeholder:text-maroon/40 focus:border-[#F10897] focus:outline-none focus:ring-2 focus:ring-[#F10897]/30 ${
+                          guestEmailTouched && guestEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail)
+                            ? "border-red-400 focus:border-red-400 focus:ring-red-400/20"
+                            : "border-maroon/15"
+                        }`}
+                      />
+                    </div>
+                    {guestEmailTouched && guestEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail) && (
+                      <p className="mt-1 font-sans text-xs text-red-400">Please enter a valid email address.</p>
+                    )}
+                  </div>
+                </div>
+              </motion.article>
+            )}
+
             {/* Payment Information */}
             <motion.article
               variants={itemUp}
